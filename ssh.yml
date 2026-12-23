@@ -24,6 +24,11 @@
         state: directory
         mode: "0700"
 
+    - name: SSH key pair exists
+      ansible.builtin.command:
+        argv: [ssh-keygen, -t, ed25519, -N, "", -f, "{{ ssh_dir }}/id_ed25519", -C, "{{ ssh_user }}@{{ ansible_facts['hostname'] }}"]
+        creates: "{{ ssh_dir }}/id_ed25519"
+
     - name: Own public key is authorised
       ansible.builtin.lineinfile:
         path: "{{ ssh_dir }}/authorized_keys"
