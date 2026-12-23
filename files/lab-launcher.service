@@ -1,0 +1,10 @@
+[Unit]
+Description=Localhost Linux App Launcher
+
+[Service]
+ExecStart=/usr/bin/python3 /opt/lab-launcher/launcher.py
+Restart=always
+Environment=DISPLAY=:0
+
+[Install]
+WantedBy=default.target
