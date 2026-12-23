@@ -1,0 +1,66 @@
+- name: SSH server with key-only login
+  hosts: local
+  become: false
+  vars:
+    ssh_user: "{{ ansible_facts['user_id'] }}"
+    ssh_dir: "{{ ansible_facts['user_dir'] }}/.ssh"
+  tasks:
+    - name: OpenSSH server installed
+      ansible.builtin.dnf:
+        name: openssh-server
+        state: present
+      become: true
+
+    - name: sshd enabled and running
+      ansible.builtin.systemd_service:
+        name: sshd
+        enabled: true
+        state: started
+      become: true
+
+    - name: ~/.ssh exists
+      ansible.builtin.file:
+        path: "{{ ssh_dir }}"
+        state: directory
+        mode: "0700"
+
+    - name: Own public key is authorised
+      ansible.builtin.lineinfile:
+        path: "{{ ssh_dir }}/authorized_keys"
+        line: "{{ lookup('file', ssh_dir + '/id_ed25519.pub') }}"
+        create: true
+        mode: "0600"
+
+    - name: Key login works (the play stops here if not)
+      ansible.builtin.command: >
+        ssh -o BatchMode=yes -o PreferredAuthentications=publickey
+        -o StrictHostKeyChecking=accept-new -o ConnectTimeout=5
+        localhost true
+      changed_when: false
+      when: not ansible_check_mode
+
+    - name: Hardening drop-in
+      ansible.builtin.copy:
+        dest: /etc/ssh/sshd_config.d/01-hardening.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          PermitRootLogin no
+          PasswordAuthentication no
+          KbdInteractiveAuthentication no
+          PubkeyAuthentication yes
+          MaxAuthTries 3
+          LoginGraceTime 30
+          X11Forwarding no
+          AllowUsers {{ ssh_user }}
+        validate: /usr/sbin/sshd -t -f %s
+      become: true
+      notify: Reload sshd
+
+  handlers:
+    - name: Reload sshd
+      ansible.builtin.systemd_service:
+        name: sshd
+        state: reloaded
+      become: true
