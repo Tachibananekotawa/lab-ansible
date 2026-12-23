@@ -1,0 +1,4 @@
+*.retry
+*.bak
+__pycache__/
+.vscode/

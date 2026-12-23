@@ -1,0 +1,24 @@
+# Managed by Ansible - do not edit by hand
+server {
+    listen {{ lab_port }};
+    listen [::]:{{ lab_port }};
+    root {{ site_dir }};
+    location / {
+        try_files $uri /index.html;
+    }
+    location /apps/ {
+        allow 127.0.0.1;
+        allow ::1;
+        deny all;
+        proxy_pass http://127.0.0.1:8090/;
+        proxy_set_header Host $host;
+    }
+
+    location /api/ {
+        allow 127.0.0.1;
+        allow ::1;
+        deny all;
+        proxy_pass http://127.0.0.1:8090/api/;
+        proxy_set_header Host $host;
+    }
+}

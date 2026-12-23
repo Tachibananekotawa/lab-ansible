@@ -1,0 +1,181 @@
+- name: Rebuild lab server
+  hosts: local
+  become: true
+  vars:
+    packages: [git, vim, nano, wget, curl, htop, unzip, rsync, jq, tar, nginx]
+    lab_extra_packages:
+      - code
+      - firefox
+      - kate
+      - konsole
+      - vlc
+      - tmux
+      - ripgrep
+      - fd-find
+      - fzf
+      - btop
+      - tree
+      - python3-pip
+      - gtk3
+    lab_port: 8089
+    site_dir: /srv/lab-site
+    backup_user: "{{ lookup('env', 'USER') }}"
+    backup_schedule: "*:0/2"
+  tasks:
+    - name: Base packages
+      ansible.builtin.dnf:
+        name: "{{ packages }}"
+        state: present
+
+    - name: Add VS Code repository
+      ansible.builtin.yum_repository:
+        name: code
+        description: Visual Studio Code
+        baseurl: https://packages.microsoft.com/yumrepos/vscode
+        enabled: true
+        gpgcheck: true
+        gpgkey: https://packages.microsoft.com/keys/microsoft.asc
+
+    - name: Install VS Code and Linux tools
+      ansible.builtin.dnf:
+        name: "{{ lab_extra_packages }}"
+        state: present
+
+    - name: Site directory
+      ansible.builtin.file:
+        path: "{{ site_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: Index page
+      ansible.builtin.copy:
+        dest: "{{ site_dir }}/index.html"
+        mode: "0644"
+        content: |
+          <h1>Managed by Ansible on {{ ansible_facts['hostname'] }}</h1>
+          <p><a href="/apps/">Open Linux App Launcher</a></p>
+
+    - name: nginx site config
+      ansible.builtin.template:
+        src: lab.conf.j2
+        dest: /etc/nginx/conf.d/lab.conf
+        mode: "0644"
+      notify: Reload nginx
+
+    - name: nginx config is valid
+      ansible.builtin.command: nginx -t
+      changed_when: false
+
+    - name: nginx enabled and running
+      ansible.builtin.systemd_service:
+        name: nginx
+        state: started
+        enabled: true
+
+    - name: Apply pending reload now
+      ansible.builtin.meta: flush_handlers
+
+    - name: Site answers on localhost
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ lab_port }}/"
+        return_content: true
+      register: site
+      become: false
+      until: site.status == 200
+      retries: 5
+      delay: 1
+      changed_when: false
+      when: not ansible_check_mode
+
+    - name: Ensure launcher directory exists
+      ansible.builtin.file:
+        path: /opt/lab-launcher
+        state: directory
+        owner: "{{ backup_user }}"
+        group: "{{ backup_user }}"
+        mode: "0755"
+
+    - name: Ensure systemd user directory exists
+      ansible.builtin.file:
+        path: "/home/{{ backup_user }}/.config/systemd/user"
+        state: directory
+        owner: "{{ backup_user }}"
+        group: "{{ backup_user }}"
+        mode: "0755"
+
+    - name: Install lab-launcher user systemd unit
+      ansible.builtin.copy:
+        dest: "/home/{{ backup_user }}/.config/systemd/user/lab-launcher.service"
+        owner: "{{ backup_user }}"
+        group: "{{ backup_user }}"
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Localhost Linux App Launcher
+
+          [Service]
+          ExecStart=/usr/bin/python3 /opt/lab-launcher/launcher.py
+          Restart=always
+          Environment=DISPLAY=:0
+
+          [Install]
+          WantedBy=default.target
+
+    - name: Enable and start lab-launcher user service
+      become: false
+      ansible.builtin.systemd_service:
+        name: lab-launcher.service
+        scope: user
+        daemon_reload: true
+        enabled: true
+        state: started
+      when: not ansible_check_mode
+
+    - name: Backup service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/lab-backup.service
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Backup lab folder
+
+          [Service]
+          Type=oneshot
+          User={{ backup_user }}
+          ExecStart=/usr/bin/tar -czf /tmp/lab-backup.tar.gz -C /home/{{ backup_user }} lab
+
+    - name: Backup timer
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/lab-backup.timer
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Lab backup
+
+          [Timer]
+          OnCalendar={{ backup_schedule }}
+          AccuracySec=1s
+
+          [Install]
+          WantedBy=timers.target
+      notify: Restart backup timer
+
+    - name: Backup timer enabled and started
+      ansible.builtin.systemd_service:
+        name: lab-backup.timer
+        daemon_reload: true
+        enabled: true
+        state: started
+      when: not ansible_check_mode
+
+  handlers:
+    - name: Reload nginx
+      ansible.builtin.systemd_service:
+        name: nginx
+        state: reloaded
+
+    - name: Restart backup timer
+      ansible.builtin.systemd_service:
+        name: lab-backup.timer
+        daemon_reload: true
+        state: restarted
