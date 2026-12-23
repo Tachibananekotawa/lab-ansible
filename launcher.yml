@@ -1,0 +1,50 @@
+- name: Lab launcher
+  hosts: local
+  become: false
+  vars:
+    user_env:
+      XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts['user_uid'] }}"
+  tasks:
+    - name: Launcher directory
+      ansible.builtin.file:
+        path: /opt/lab-launcher
+        state: directory
+        mode: "0755"
+
+    - name: Launcher script
+      ansible.builtin.copy:
+        src: files/launcher.py
+        dest: /opt/lab-launcher/launcher.py
+        mode: "0644"
+      notify: Restart launcher
+
+    - name: User systemd directory
+      ansible.builtin.file:
+        path: "{{ ansible_facts['user_dir'] }}/.config/systemd/user"
+        state: directory
+        mode: "0755"
+
+    - name: Launcher unit
+      ansible.builtin.copy:
+        src: files/lab-launcher.service
+        dest: "{{ ansible_facts['user_dir'] }}/.config/systemd/user/lab-launcher.service"
+        mode: "0644"
+      notify: Restart launcher
+
+    - name: Launcher enabled and running
+      ansible.builtin.systemd_service:
+        name: lab-launcher.service
+        scope: user
+        enabled: true
+        state: started
+        daemon_reload: true
+      environment: "{{ user_env }}"
+
+  handlers:
+    - name: Restart launcher
+      ansible.builtin.systemd_service:
+        name: lab-launcher.service
+        scope: user
+        state: restarted
+        daemon_reload: true
+      environment: "{{ user_env }}"
